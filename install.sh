@@ -2,7 +2,7 @@
 
 # XeroLinux KDE Plasma Installer - Fedora port v1.0
 # Run from TTY after a minimal/Server Fedora install, or via:
-#   curl -fsSL https://raw.githubusercontent.com/DarkXero-dev/FedoraCrap/main/xero-kde-fedora.sh | bash
+#   curl -fsSL https://urls.xerolinux.xyz/XeroDora | bash
 #
 # Enables RPMFusion (free + nonfree), installs KDE Plasma, multimedia codecs,
 # a curated app/utility set, optional user-selected apps (native rpm where an
@@ -20,87 +20,194 @@ PURPLE='\033[0;35m'
 CYAN='\033[0;36m'
 NC='\033[0m'
 
-RULE="════════════════════════════════════════════════════"
+PINK_ACCENT='\033[38;5;198m'
+CYAN_ACCENT='\033[38;5;45m'
+
+PART_LABEL="XeroDora KDE Install"
+
+term_cols() {
+    local cols
+    cols=$(tput cols 2>/dev/null) || cols=80
+    [[ "$cols" =~ ^[0-9]+$ ]] || cols=80
+    echo "$cols"
+}
+
+term_lines() {
+    local lines
+    lines=$(tput lines 2>/dev/null) || lines=24
+    [[ "$lines" =~ ^[0-9]+$ ]] || lines=24
+    echo "$lines"
+}
+
+vpad_for() {
+    local pad=$(( ($(term_lines) - $1) / 2 ))
+    [[ $pad -lt 0 ]] && pad=0
+    echo "$pad"
+}
+
+print_vpad() {
+    local i
+    for (( i = 0; i < $1; i++ )); do echo ""; done
+}
+
+center_pad() {
+    local text="$1" width="${2:-$(term_cols)}"
+    local pad=$(( (width - ${#text}) / 2 ))
+    [[ $pad -lt 0 ]] && pad=0
+    printf '%*s%s' "$pad" '' "$text"
+}
 
 print_header() {
     clear
-    echo -e "${PURPLE}${RULE}${NC}"
-    echo -e "    ${CYAN}✨ XeroLinux KDE Plasma Installer (Fedora) ✨${NC}"
-    echo -e "${PURPLE}${RULE}${NC}"
+    local indent; indent="$(center_pad "" "$(( $(term_cols) - 50 ))")"
+    print_vpad "$(( $(term_lines) / 10 ))"
+    echo -e "${indent}${PINK_ACCENT}╔════════════════════════════════════════════════╗${NC}"
+    echo -e "${indent}${PINK_ACCENT}║                                                ║${NC}"
+    echo -e "${indent}${PINK_ACCENT}║${CYAN_ACCENT}      ✨ XeroDora KDE Plasma Installer ✨       ${PINK_ACCENT}║${NC}"
+    echo -e "${indent}${PINK_ACCENT}║                                                ║${NC}"
+    echo -e "${indent}${PINK_ACCENT}╚════════════════════════════════════════════════╝${NC}"
     echo ""
 }
 
 print_step()    { echo -e "${BLUE}➜${NC} ${CYAN}$1${NC}"; }
 print_success() { echo -e "${GREEN}✓${NC} $1"; }
-print_error()   { echo -e "${RED}✗${NC} $1"; sleep 1; }
-print_warning() { echo -e "${YELLOW}⚠${NC} $1"; sleep 1; }
+print_error()   { echo -e "${RED}✗${NC} $1"; }
+print_warning() { echo -e "${YELLOW}⚠${NC} $1"; }
 
-# ── Phase header (sticky/pinned) ──────────────────────────────────────────────
-# On a real terminal the phase header is pinned to the top rows via a DECSTBM
-# scroll region; install output scrolls underneath it. When stdout is not a TTY
-# (e.g. logged to a file) it degrades to a plain printed banner.
+# ── Live progress display (XeroInstall T.U.I style) ───────────────────────────
+# Pure printf/tput: redrawn several times a second from a background loop, so
+# no per-frame external processes beyond wc/seq.
 
-HEADER_ROWS=4          # rows reserved at the top for the pinned header
-STICKY=0               # 1 once the scroll region is active
-TERM_LINES=24
-HEADER_INNER=54        # inner width of the header box
+XEROLOGO=(
+    "█   █ █████ ████   ███  ████   ███  ████   ███ "
+    " █ █  █     █   █ █   █ █   █ █   █ █   █ █   █"
+    "  █   ████  ████  █   █ █   █ █   █ ████  █████"
+    " █ █  █     █  █  █   █ █   █ █   █ █  █  █   █"
+    "█   █ █████ █   █  ███  ████   ███  █   █ █   █"
+)
 
-# Enable the pinned-header mode (called once, before the first phase).
-term_init_sticky() {
-    [[ -t 1 ]] || return 0
-    TERM_LINES="$(tput lines 2>/dev/null || echo 24)"
-    [[ "$TERM_LINES" -lt $((HEADER_ROWS + 4)) ]] && return 0   # tiny term → skip
-    STICKY=1
+DISPLAY_PID=""
+
+draw_progress_bar() {
+    local pct="$1" step_num="$2" total="$3" title="$4"
+    local cols="${5:-$(term_cols)}"
+    local width=50
+    [[ $width -gt $(( cols - 10 )) ]] && width=$(( cols - 10 ))
+    [[ $width -lt 10 ]] && width=10
+    local filled=$(( pct * width / 100 ))
+    local empty=$(( width - filled ))
+    local bar=""
+    [[ $filled -gt 0 ]] && bar+=$(printf '█%.0s' $(seq 1 "$filled"))
+    [[ $empty -gt 0 ]] && bar+=$(printf '░%.0s' $(seq 1 "$empty"))
+
+    if [[ $cols -ge 58 ]]; then
+        local logo_line
+        for logo_line in "${XEROLOGO[@]}"; do
+            printf '\033[38;5;198m\033[1m%s\033[0m\033[K\n' "$(center_pad "$logo_line" "$cols")"
+        done
+        printf '\033[K\n'
+    fi
+
+    # \033[K clears the tail of a wider previous frame; frames are redrawn
+    # in place, never cleared, to avoid flicker.
+    printf '\033[38;5;198m\033[1m%s\033[0m\033[K\n' "$(center_pad "${pct}%" "$cols")"
+    printf '\033[K\n'
+    printf '\033[38;5;45m%s\033[0m\033[K\n' "$(center_pad "$bar" "$cols")"
+    printf '\033[K\n'
+    printf '\033[38;5;45m\033[1m%s\033[0m\033[K\n' "$(center_pad "$PART_LABEL" "$cols")"
+    printf '\033[38;5;212m\033[1m%s\033[0m\033[K\n' "$(center_pad "Step $step_num of $total: $title" "$cols")"
+    printf '\033[K\n'
+    printf '\033[38;5;245m%s\033[0m\033[K\n' "$(center_pad "(Be patient while system installs. If it looks stuck it's normal.)" "$cols")"
+}
+
+# run_step_visual <step_num> <total> <title> <func> [args...]
+# Runs <func> in the current shell with its output in a temp log, so globals
+# it sets persist. Progress within the step is estimated from log growth.
+run_step_visual() {
+    local step_num="$1" total="$2" title="$3" func="$4"
+    shift 4
+
+    STEP_LOG=$(mktemp)
+    local logfile="$STEP_LOG"
+
+    local base_pct=$(( (step_num - 1) * 100 / total ))
+    local range=$(( step_num * 100 / total - base_pct ))
+    [[ $range -lt 1 ]] && range=1
+
+    local cols; cols=$(term_cols)
+    local content_height=8
+    [[ $cols -ge 58 ]] && content_height=14
+    local top_row; top_row=$(vpad_for "$content_height")
+
     clear
-    # Reserve the top HEADER_ROWS; scroll region = rest of the screen.
-    printf '\033[%d;%dr' "$((HEADER_ROWS + 1))" "$TERM_LINES"
-    printf '\033[%d;1H' "$((HEADER_ROWS + 1))"
-}
+    tput civis 2>/dev/null
+    tput cup "$top_row" 0
+    draw_progress_bar "$base_pct" "$step_num" "$total" "$title" "$cols"
+    (
+        while true; do
+            tput cup "$top_row" 0
+            local sub
+            sub=$(( $(wc -l < "$logfile" 2>/dev/null || echo 0) / 4 ))
+            [[ $sub -gt $(( range - 1 )) ]] && sub=$(( range - 1 ))
+            draw_progress_bar "$(( base_pct + sub ))" "$step_num" "$total" "$title" "$cols"
+            sleep 0.3
+        done
+    ) &
+    DISPLAY_PID=$!
 
-# Restore the terminal (full-screen scrolling, cursor at bottom). Idempotent.
-term_reset() {
-    [[ "$STICKY" == 1 ]] || return 0
-    printf '\033[r'                       # reset scroll region
-    printf '\033[%d;1H' "$TERM_LINES"     # park cursor at the bottom
-    STICKY=0
-}
-trap 'term_reset; stop_sudo_keepalive' EXIT INT TERM
+    "$func" "$@" > "$logfile" 2>&1
+    local status=$?
 
-# Draw the pinned header in the reserved rows, then clear + park the cursor in
-# the scroll region so the next phase starts with a fresh area beneath it.
-draw_sticky_header() {
-    local title="$1" tip="${2:-}"
-    local bar t
-    bar="$(printf '═%.0s' $(seq 1 "$HEADER_INNER"))"
-    # content = leading space + "▶ " (3 cols) + title padded to fill the rest
-    printf -v t '%-*s' "$((HEADER_INNER - 3))" "${title:0:$((HEADER_INNER - 3))}"
+    kill "$DISPLAY_PID" 2>/dev/null || true
+    wait "$DISPLAY_PID" 2>/dev/null || true
+    DISPLAY_PID=""
+    tput cnorm 2>/dev/null
 
-    printf '\033[s'                        # save cursor (current scroll pos)
-    printf '\033[1;1H'                     # top-left
-    echo -e "\033[2K${PURPLE}╔${bar}╗${NC}"
-    echo -e "\033[2K${PURPLE}║${NC} ${CYAN}▶ ${t}${NC}${PURPLE}║${NC}"
-    echo -e "\033[2K${PURPLE}╚${bar}╝${NC}"
-    if [[ -n "$tip" ]]; then
-        echo -e "\033[2K  ${YELLOW}${tip}${NC}"
-    else
-        printf '\033[2K\n'
+    if [[ $status -ne 0 ]]; then
+        clear
+        print_vpad "$top_row"
+        draw_progress_bar "$base_pct" "$step_num" "$total" "$title" "$cols"
+        print_error "Step failed: $title"
+        if [[ -s "$logfile" ]]; then
+            echo ""
+            echo "Last output before failure:"
+            tail -n 15 "$logfile"
+        fi
     fi
-    printf '\033[u'                        # restore cursor
+    rm -f "$logfile"
+    STEP_LOG=""
+    return $status
 }
 
-# print_phase <title> [tip]
-print_phase() {
-    if [[ "$STICKY" == 1 ]]; then
-        draw_sticky_header "$1" "${2:-}"
+STEP_LOG=""
+RICE_TMP=""
+
+# Leave nothing behind: the script, or the whole clone when run from a
+# FedoraCrap/XeroDora git checkout. Skipped for curl | bash (no file on disk).
+self_destruct() {
+    [[ -n "$SCRIPT_PATH" && -f "$SCRIPT_PATH" && "$SCRIPT_PATH" != /dev/* && "$SCRIPT_PATH" != /proc/* ]] || return 0
+    local dir; dir="$(dirname "$SCRIPT_PATH")"
+    if [[ "$dir" != / && "$dir" != "$HOME" ]] \
+        && [[ "$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" == "$dir" ]] \
+        && git -C "$dir" remote get-url origin 2>/dev/null | grep -qiE 'FedoraCrap|XeroDora'; then
+        cd / && rm -rf "$dir"
     else
-        echo ""
-        echo -e "${PURPLE}════════════════════════════════════════════════════════${NC}"
-        echo -e "${PURPLE}▶ ${CYAN}$1${NC}"
-        [[ -n "${2:-}" ]] && echo -e "  ${YELLOW}$2${NC}"
-        echo -e "${PURPLE}════════════════════════════════════════════════════════${NC}"
-        echo ""
+        rm -f "$SCRIPT_PATH"
     fi
 }
+
+# cnorm goes to /dev/tty: an interrupt mid-step fires while stdout still
+# points at the step's log file.
+cleanup() {
+    kill "$DISPLAY_PID" 2>/dev/null
+    { tput cnorm >/dev/tty; } 2>/dev/null
+    stop_sudo_keepalive
+    rm -f "$STEP_LOG"
+    [[ -n "$RICE_TMP" ]] && rm -rf "$RICE_TMP"
+    self_destruct
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
 
 # ── Privilege handling ────────────────────────────────────────────────────────
 
@@ -109,7 +216,7 @@ SUDO_KEEPALIVE_PID=""
 setup_sudo() {
     if [[ ${EUID:-0} -eq 0 ]]; then
         if [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
-            print_warning "Running as root via sudo. Prefer: bash xero-kde-fedora.sh (no sudo)"
+            print_warning "Running as root via sudo. Prefer: bash install.sh (no sudo)"
             print_warning "Rice/theme configs will target ${SUDO_USER}'s home via sudo -H -u."
             sleep 2
         else
@@ -184,14 +291,15 @@ prompt_user() {
 
 # ── Package install helpers (dnf) ─────────────────────────────────────────────
 
-install_group() {
-    local group_name="$1"; shift
+# `return`, not `exit`: this runs inside run_step_visual, and `exit` would
+# skip its failure display.
+_install_group_impl() {
+    local group_name="$1" required="$2"; shift 2
     local pkgs=("$@")
 
-    print_step "[$group_name] Installing ${#pkgs[@]} packages..."
+    print_step "[$group_name] Installing ${#pkgs[@]} packages${required:+ (required)}..."
     if _dnf install -y "${pkgs[@]}"; then
         print_success "[$group_name] Done!"
-        echo ""
         return 0
     fi
 
@@ -207,42 +315,16 @@ install_group() {
 
     [[ ${#failed[@]} -gt 0 ]] && \
         print_warning "[$group_name] Skipped (${#failed[@]}): ${failed[*]}"
-    print_success "[$group_name] Done - $installed installed, ${#failed[@]} skipped."
-    echo ""
-    return 0
-}
-
-install_group_required() {
-    local group_name="$1"; shift
-    local pkgs=("$@")
-
-    print_step "[$group_name] Installing ${#pkgs[@]} packages (required)..."
-    if _dnf install -y "${pkgs[@]}"; then
-        print_success "[$group_name] Done!"
-        echo ""
-        return 0
-    fi
-
-    print_warning "[$group_name] Bulk install failed - retrying individually..."
-    local failed=() installed=0
-    for pkg in "${pkgs[@]}"; do
-        if _dnf install -y "$pkg"; then
-            (( installed++ )) || true
-        else
-            failed+=("$pkg")
-        fi
-    done
-
-    [[ ${#failed[@]} -gt 0 ]] && \
-        print_warning "[$group_name] Skipped (${#failed[@]}): ${failed[*]}"
-    if [[ $installed -eq 0 ]]; then
+    if [[ -n "$required" && $installed -eq 0 ]]; then
         print_error "[$group_name] Critical: zero packages installed - aborting!"
-        exit 1
+        return 1
     fi
     print_success "[$group_name] Done - $installed installed, ${#failed[@]} skipped."
-    echo ""
     return 0
 }
+
+install_group()          { _install_group_impl "$1" "" "${@:2}"; }
+install_group_required() { _install_group_impl "$1" required "${@:2}"; }
 
 install_dnf_group() {
     local g="$1"
@@ -258,7 +340,6 @@ install_dnf_group() {
 # ── Flatpak helpers ───────────────────────────────────────────────────────────
 
 setup_flatpak() {
-    print_phase "Setting up Flatpak (Flathub source)"
     print_step "Setting up Flatpak + Flathub..."
     _dnf install -y flatpak || print_warning "flatpak install failed"
 
@@ -273,13 +354,15 @@ setup_flatpak() {
     print_step "Disabling Fedora flatpak remotes..."
     for r in fedora fedora-testing; do
         if $SUDO_CMD flatpak remotes --system 2>/dev/null | awk '{print $1}' | grep -qx "$r"; then
-            $SUDO_CMD flatpak remote-modify --disable "$r" 2>/dev/null \
-                || $SUDO_CMD flatpak remote-delete --force "$r" 2>/dev/null
-            print_success "Fedora flatpak remote '$r' disabled."
+            if $SUDO_CMD flatpak remote-modify --disable "$r" 2>/dev/null \
+                || $SUDO_CMD flatpak remote-delete --force "$r" 2>/dev/null; then
+                print_success "Fedora flatpak remote '$r' disabled."
+            else
+                print_warning "Could not disable Fedora flatpak remote '$r'."
+            fi
         fi
     done
 
-    $SUDO_CMD flatpak remote-modify --prio=1 flathub 2>/dev/null || true
     echo ""
 }
 
@@ -358,9 +441,9 @@ set_dnf_opt() {
 }
 
 tune_dnf() {
-    print_phase "Tuning dnf (fastest mirrors, 10 parallel downloads)"
     print_step "Patching /etc/dnf/dnf.conf..."
-    $SUDO_CMD touch /etc/dnf/dnf.conf 2>/dev/null || true
+    $SUDO_CMD grep -q '^\[main\]' /etc/dnf/dnf.conf 2>/dev/null \
+        || echo '[main]' | $SUDO_CMD tee -a /etc/dnf/dnf.conf >/dev/null
     set_dnf_opt max_parallel_downloads 10
     set_dnf_opt fastestmirror True
     set_dnf_opt defaultyes True
@@ -370,12 +453,11 @@ tune_dnf() {
 }
 
 enable_rpmfusion() {
-    print_phase "Enabling RPMFusion + system upgrade"
     print_step "Enabling RPMFusion (free + nonfree)..."
     _dnf install -y \
         "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-${FEDORA_VER}.noarch.rpm" \
         "https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-${FEDORA_VER}.noarch.rpm" \
-        || { print_error "RPMFusion enable failed!"; exit 1; }
+        || { print_error "RPMFusion enable failed!"; return 1; }
     print_success "RPMFusion enabled!"
     echo ""
 
@@ -388,19 +470,18 @@ enable_rpmfusion() {
 }
 
 enable_terra() {
-    print_phase "Enabling Terra repo (Fyra Labs)"
-    print_step "Installing terra-release..."
-    # shellcheck disable=SC2016
-    _dnf install -y --nogpgcheck --repofrompath 'terra,https://repos.fyralabs.com/terra$releasever' terra-release \
+    local base="https://repos.fyralabs.com/terra${FEDORA_VER}"
+    print_step "Installing terra-release (signature-checked)..."
+    _dnf install -y --repofrompath "terra,${base}" \
+        --setopt=terra.pkg_gpgcheck=1 --setopt=terra.gpgkey="${base}/key.asc" \
+        terra-release \
         || { print_warning "Terra repo install failed - continuing without it."; echo ""; return; }
-    print_step "Importing Terra GPG key..."
     _dnf -y makecache --repo terra &>/dev/null || true
     print_success "Terra repo enabled."
     echo ""
 }
 
 install_codecs() {
-    print_phase "Installing multimedia codecs"
     print_step "Installing multimedia codecs..."
 
     _dnf swap -y ffmpeg-free ffmpeg --allowerasing \
@@ -417,7 +498,16 @@ install_codecs() {
         gstreamer1-plugins-bad-free gstreamer1-plugins-bad-free-extras \
         gstreamer1-plugins-bad-freeworld gstreamer1-plugins-ugly-free \
         gstreamer1-plugins-ugly gstreamer1-plugin-openh264 gstreamer1-libav \
-        libavcodec-freeworld lame lame-libs
+        lame lame-libs
+
+    print_step "Installing hardware video acceleration (VA-API)..."
+    _dnf swap -y mesa-va-drivers mesa-va-drivers-freeworld --allowerasing \
+        || _dnf install -y mesa-va-drivers-freeworld --allowerasing \
+        || print_warning "mesa-va-drivers-freeworld install had issues"
+    _dnf swap -y mesa-vulkan-drivers mesa-vulkan-drivers-freeworld --allowerasing \
+        || _dnf install -y mesa-vulkan-drivers-freeworld --allowerasing \
+        || print_warning "mesa-vulkan-drivers-freeworld install had issues"
+    install_group "Intel VA-API" intel-media-driver libva-utils
 
     print_success "Codecs installed!"
     echo ""
@@ -426,8 +516,6 @@ install_codecs() {
 # ── KDE Plasma + apps ─────────────────────────────────────────────────────────
 
 install_plasma() {
-    print_phase "Installing KDE Plasma desktop" \
-        "☕ This phase pulls a lot of packages and may take a while - sit back, grab a coffee."
     print_step "Installing KDE Plasma desktop..."
     install_dnf_group kde-desktop-environment
 
@@ -435,13 +523,14 @@ install_plasma() {
         plasma-workspace plasma-desktop plasma-systemmonitor kscreen \
         plasma-nm plasma-pa powerdevil kinfocenter systemsettings \
         kde-gtk-config breeze-gtk plasma-browser-integration \
-        xdg-desktop-portal-kde plasma-discover plasma-discover-flatpak
+        xdg-desktop-portal-kde plasma-discover plasma-discover-flatpak \
+        || return 1
 
     install_group "KDE Applications" \
         dolphin dolphin-plugins konsole kate ark gwenview okular spectacle \
         filelight kfind kcalc kcharselect kcolorchooser kgpg kwalletmanager5 \
         kde-connect krfb krdc skanlite kamoso k3b yakuake kio-extras kio-admin \
-        kio-gdrive kdenetwork-filesharing kcolorchooser markdownpart qalculate-qt \
+        kio-gdrive kdenetwork-filesharing markdownpart qalculate-qt \
         kdegraphics-thumbnailers ffmpegthumbs
 
     install_group "Wayland & Display" \
@@ -457,7 +546,6 @@ install_plasma() {
 # ── Curated utilities + fonts (Fedora-mapped from the Arch set) ───────────────
 
 install_utilities() {
-    print_phase "Installing curated utilities & fonts"
     print_step "Installing curated utilities..."
 
     install_group "System Utilities" \
@@ -470,7 +558,7 @@ install_utilities() {
         cifs-utils nfs-utils sshfs fuse fuse3 \
         usbutils pciutils iputils bind-utils nmap iftop vnstat ethtool tcpdump \
         playerctl yt-dlp wavpack \
-        flatpak dnf-plugins-core dnf-utils \
+        dnf-plugins-core dnf-utils \
         graphviz xmlstarlet gettext intltool \
         polkit cronie plocate bash-completion xdg-user-dirs xdg-utils \
         timeshift smartmontools cryptsetup lvm2 mdadm hdparm \
@@ -488,7 +576,17 @@ install_utilities() {
         python3-pyaudio
 
     install_group "Language Servers" \
-        nodejs-bash-language-server || true
+        nodejs-bash-language-server
+
+    install_group "Apdatifier Dependencies" \
+        fwupd libxml2 qt6-qttools
+
+    # Apdatifier calls qdbus6; Fedora only ships it as qdbus-qt6.
+    if ! command -v qdbus6 >/dev/null 2>&1 && [[ -x /usr/bin/qdbus-qt6 ]]; then
+        $SUDO_CMD ln -sf /usr/bin/qdbus-qt6 /usr/local/bin/qdbus6 \
+            && print_success "Linked qdbus6 -> qdbus-qt6." \
+            || print_warning "Could not link qdbus6 (Apdatifier reboot/Yakuake actions may fail)"
+    fi
 
     echo ""
 }
@@ -526,7 +624,7 @@ customization_prompts() {
     echo -e "  ${YELLOW}24)${NC} VSCodium [R]        ${YELLOW}25)${NC} Meld"
     echo -e "  ${YELLOW}26)${NC} EasyEffects (+ LV2 plugins)"
     echo ""
-    read -p ">> Your choices: " user_input </dev/tty
+    read -r -p ">> Your choices: " user_input </dev/tty
 
     DNF_APPS=""
     FLAT_APPS=""
@@ -587,11 +685,10 @@ customization_prompts() {
     fi
     echo -e "${PURPLE}═══════════════════════════════════════════════════════════════════════${NC}"
     echo ""
-    read -p "Press Enter to begin installation..." </dev/tty
+    read -r -p "Press Enter to begin installation..." </dev/tty
 }
 
 install_user_packages() {
-    print_phase "Installing your selected apps"
     print_step "Installing user-selected apps..."
     echo ""
 
@@ -625,7 +722,6 @@ enable_service_if_available() {
 }
 
 finalize_system() {
-    print_phase "Finalizing system (services + boot target)"
     print_step "Finalizing system configuration... ⚙️"
     echo ""
 
@@ -648,7 +744,6 @@ finalize_system() {
 # ── fastfetch on terminal launch ──────────────────────────────────────────────
 # Ask the user, then append a fastfetch hook to the real user's ~/.bashrc.
 setup_fastfetch_hook() {
-    print_phase "Fastfetch on terminal launch"
     read -p "$(echo -e "${GREEN}Show system info (fastfetch) on every terminal open? ${NC}[${GREEN}y${NC}/${RED}N${NC}]: ")" -n 1 -r </dev/tty
     echo ""
     if [[ ! $REPLY =~ ^[Yy]$ ]]; then
@@ -677,10 +772,11 @@ setup_fastfetch_hook() {
         echo ""; return 0
     fi
 
-    if grep -qF "clear && fastfetch" "$home/.bashrc" 2>/dev/null; then
+    if grep -qE "^# Fastfetch on terminal start|^clear && fastfetch" "$home/.bashrc" 2>/dev/null; then
         print_success "fastfetch hook already present."
     else
-        printf '\n%s\n%s\n' "# Fastfetch on terminal start" "clear && fastfetch" \
+        # Interactive guard: Fedora's ~/.bashrc is also sourced by scp/rsync.
+        printf '\n%s\n%s\n' "# Fastfetch on terminal start" '[[ $- == *i* ]] && { clear; fastfetch; }' \
             >> "$home/.bashrc"
         $SUDO_CMD chown "$user:$user" "$home/.bashrc" 2>/dev/null || true
         print_success "fastfetch hook added for $user."
@@ -691,10 +787,9 @@ setup_fastfetch_hook() {
 # ── Plasma Login Manager + Breeze Dark default ────────────────────────────────
 
 setup_login_manager() {
-    print_phase "Setting up Plasma Login Manager + Breeze Dark"
     print_step "Installing plasma-login-manager..."
     _dnf install -y plasma-login-manager \
-        || { print_error "Failed to install plasma-login-manager!"; exit 1; }
+        || { print_error "Failed to install plasma-login-manager!"; return 1; }
     print_success "Plasma Login Manager installed!"
     echo ""
 
@@ -703,7 +798,7 @@ setup_login_manager() {
     $SUDO_CMD systemctl disable sddm.service &>/dev/null || true
     $SUDO_CMD systemctl enable plasmalogin.service \
         && print_success "plasmalogin.service enabled!" \
-        || { print_error "Failed to enable plasmalogin.service!"; exit 1; }
+        || { print_error "Failed to enable plasmalogin.service!"; return 1; }
     echo ""
 
     print_step "Setting Breeze Dark as default Plasma theme..."
@@ -723,12 +818,13 @@ setup_login_manager() {
 # ── Branding: os-release + lsb-release ───────────────────────────────────────
 
 setup_branding() {
-    print_phase "Applying XeroLinux Fedora branding"
 
+    # /etc/os-release is a symlink; plain sed -i would replace it with a copy
+    # that stops tracking fedora-release upgrades.
     patch_os_release() {
         local key="$1" val="$2"
         if $SUDO_CMD grep -q "^${key}=" /etc/os-release 2>/dev/null; then
-            $SUDO_CMD sed -i "s|^${key}=.*|${key}=${val}|" /etc/os-release
+            $SUDO_CMD sed -i --follow-symlinks "s|^${key}=.*|${key}=${val}|" /etc/os-release
         else
             echo "${key}=${val}" | $SUDO_CMD tee -a /etc/os-release >/dev/null
         fi
@@ -764,18 +860,9 @@ setup_branding() {
     fi
 
     print_step "Regenerating grub.cfg..."
-    local grub_ok=0
-    $SUDO_CMD grub2-mkconfig -o /boot/grub2/grub.cfg 2>/dev/null && grub_ok=1 || true
-    $SUDO_CMD grub2-mkconfig -o /boot/efi/EFI/fedora/grub.cfg 2>/dev/null && grub_ok=1 || true
-    [[ $grub_ok -eq 1 ]] \
+    $SUDO_CMD grub2-mkconfig -o /boot/grub2/grub.cfg \
         && print_success "grub.cfg regenerated." \
         || print_warning "grub2-mkconfig failed - reboot may still show old titles."
-
-    print_step "Patching grub.cfg entries..."
-    for grubcfg in /boot/grub2/grub.cfg /boot/efi/EFI/fedora/grub.cfg; do
-        $SUDO_CMD test -f "$grubcfg" 2>/dev/null || continue
-        $SUDO_CMD sed -i 's/Fedora Linux/XeroLinux Fedora/g' "$grubcfg"
-    done
 
     print_step "Patching BLS boot entries..."
     local bls_patched=0
@@ -788,15 +875,15 @@ setup_branding() {
     echo ""
 }
 
-# ── Optional: XeroLinux Layan KDE Rice ───────────────────────────────────────
+# ── Optional: XeroDora Layan KDE Rice (xerolinux/fedora-layan) ───────────────
 
 prompt_layan_rice() {
     clear
     echo -e "${PURPLE}═══════════════════════════════════════════════════════════════════════════${NC}"
-    echo -e "${PURPLE}              ✨  XeroLinux Layan KDE Rice  ✨${NC}"
+    echo -e "${PURPLE}              ✨  XeroDora Layan KDE Rice  ✨${NC}"
     echo -e "${PURPLE}───────────────────────────────────────────────────────────────────────────${NC}"
     echo -e "${CYAN}     A curated Layan theme stack: icons, colours, Kvantum,${NC}"
-    echo -e "${CYAN}     cursors & Plasma look-and-feel - auto-detected for Fedora.${NC}"
+    echo -e "${CYAN}     cursors & Plasma look-and-feel - Fedora port of Xero-Layan.${NC}"
     echo -e "${PURPLE}═══════════════════════════════════════════════════════════════════════════${NC}"
     echo ""
     read -p "$(echo -e "${GREEN}Apply Layan rice? ${NC}[${GREEN}y${NC}/${RED}N${NC}]: ")" -n 1 -r </dev/tty
@@ -806,8 +893,7 @@ prompt_layan_rice() {
         echo ""; return 0
     fi
 
-    print_phase "Applying XeroLinux Layan KDE Rice"
-
+    print_step "Applying XeroDora Layan KDE Rice..."
     if ! command -v git >/dev/null 2>&1; then
         print_warning "git not found - cannot clone Layan rice. Skipping."
         echo ""; return 0
@@ -822,43 +908,40 @@ prompt_layan_rice() {
         real_user="$(getent passwd | awk -F: '$3 >= 1000 && $3 < 65534 && $6 ~ /^\/home\// {print $1; exit}')"
     fi
 
-    local tmp_dir
-    tmp_dir="$(mktemp -d)"
-    print_step "Cloning xero-layan-git..."
-    if ! git clone https://github.com/xerolinux/xero-layan-git "$tmp_dir/xero-layan-git"; then
+    RICE_TMP="$(mktemp -d)"
+    local tmp_dir="$RICE_TMP"
+    local rice_dir="$tmp_dir/fedora-layan"
+    print_step "Cloning fedora-layan..."
+    if ! git clone --depth 1 https://github.com/xerolinux/fedora-layan "$rice_dir"; then
         print_error "Clone failed - skipping Layan rice."
         rm -rf "$tmp_dir"; echo ""; return 0
     fi
 
-    print_step "Patching install.sh for Fedora..."
-    sed -i \
-        -e 's/^set -eu$/set -u/' \
-        -e 's|sudo ./Grub.sh|echo "GRUB theme skipped on Fedora."|' \
-        -e 's/^read -p "Enable fastfetch on terminal launch.*$/response=n  # fastfetch handled by xero-kde-fedora.sh/' \
-        "$tmp_dir/xero-layan-git/install.sh"
-    print_success "Patched."
+    # Our own setup_fastfetch_hook asks about fastfetch; skip the rice's prompt.
+    sed -i 's/^read -p "Enable fastfetch on terminal launch.*$/response=n/' \
+        "$rice_dir/install.sh"
 
     local exit_code=0
     if [[ "${EUID:-0}" -ne 0 ]]; then
         print_step "Running Layan install.sh..."
-        ( cd "$tmp_dir/xero-layan-git" && bash install.sh ) </dev/tty \
+        ( cd "$rice_dir" && bash install.sh ) </dev/tty \
             || exit_code=$?
     elif [[ -n "$real_user" ]]; then
         print_step "Running Layan install.sh as ${real_user}..."
         chown -R "${real_user}:${real_user}" "$tmp_dir"
         sudo -H -u "$real_user" bash -c \
-            "cd '$tmp_dir/xero-layan-git' && bash install.sh" </dev/tty \
+            "cd '$rice_dir' && bash install.sh" </dev/tty \
             || exit_code=$?
     else
         print_step "Running Layan install.sh as root..."
-        ( cd "$tmp_dir/xero-layan-git" && bash install.sh ) </dev/tty \
+        ( cd "$rice_dir" && bash install.sh ) </dev/tty \
             || exit_code=$?
     fi
 
     local rice_ok=0 check_home="${HOME}"
     [[ "${EUID:-0}" -eq 0 && -n "$real_user" ]] && \
         check_home="$(getent passwd "$real_user" | cut -d: -f6)"
-    [[ -f "${check_home}/.config/kvantum/kvantum.kvconfig" ]] && rice_ok=1
+    [[ -f "${check_home}/.config/Kvantum/kvantum.kvconfig" ]] && rice_ok=1
 
     if [[ $rice_ok -eq 1 ]]; then
         print_success "Layan rice applied and verified!"
@@ -869,6 +952,7 @@ prompt_layan_rice() {
     fi
 
     rm -rf "$tmp_dir"
+    RICE_TMP=""
     echo ""
 }
 
@@ -876,14 +960,15 @@ prompt_layan_rice() {
 
 show_completion() {
     print_header
-    echo -e "${GREEN}${RULE}${NC}"
-    echo -e "            ${GREEN}🎉 Installation Complete! 🎉${NC}"
-    echo -e "${GREEN}${RULE}${NC}"
-    echo ""
-    echo -e "  ${CYAN}Your KDE Plasma desktop is ready.${NC}"
-    echo -e "  Reboot to start using it:"
-    echo ""
-    echo -e "    ${YELLOW}sudo systemctl reboot${NC}"
+    local indent; indent="$(center_pad "" "$(( $(term_cols) - 50 ))")"
+    echo -e "${indent}${PINK_ACCENT}╔════════════════════════════════════════════════╗${NC}"
+    echo -e "${indent}${PINK_ACCENT}║${GREEN}          🎉 Installation Complete! 🎉          ${PINK_ACCENT}║${NC}"
+    echo -e "${indent}${PINK_ACCENT}╠════════════════════════════════════════════════╣${NC}"
+    echo -e "${indent}${PINK_ACCENT}║${CYAN_ACCENT}  Your XeroDora KDE Plasma desktop is ready!    ${PINK_ACCENT}║${NC}"
+    echo -e "${indent}${PINK_ACCENT}║${CYAN_ACCENT}  Reboot to start using it:                     ${PINK_ACCENT}║${NC}"
+    echo -e "${indent}${PINK_ACCENT}║                                                ║${NC}"
+    echo -e "${indent}${PINK_ACCENT}║${NC}    ${YELLOW}sudo systemctl reboot${NC}                       ${PINK_ACCENT}║${NC}"
+    echo -e "${indent}${PINK_ACCENT}╚════════════════════════════════════════════════╝${NC}"
     echo ""
 }
 
@@ -894,27 +979,29 @@ check_fedora
 prompt_user
 customization_prompts
 
-term_init_sticky
+step_labels=("Tuning dnf" "Enabling RPMFusion + system upgrade")
+step_funcs=(tune_dnf enable_rpmfusion)
+if [[ -n "$WANT_TERRA" ]]; then
+    step_labels+=("Enabling Terra repo");      step_funcs+=(enable_terra)
+fi
+step_labels+=(
+    "Setting up Flatpak"
+    "Installing multimedia codecs"
+    "Installing KDE Plasma desktop"
+    "Installing utilities & fonts"
+    "Installing your selected apps"
+    "Enabling services"
+    "Setting up Plasma Login Manager"
+    "Applying XeroDora branding"
+)
+step_funcs+=(
+    setup_flatpak install_codecs install_plasma install_utilities
+    install_user_packages finalize_system setup_login_manager setup_branding
+)
+for i in "${!step_labels[@]}"; do
+    run_step_visual "$((i + 1))" "${#step_labels[@]}" "${step_labels[$i]}" "${step_funcs[$i]}" || exit 1
+done
 
-tune_dnf
-enable_rpmfusion
-[[ -n "$WANT_TERRA" ]] && enable_terra
-setup_flatpak
-install_codecs
-install_plasma
-install_utilities
-install_user_packages
-finalize_system
-setup_login_manager
-setup_branding
-
-term_reset
 prompt_layan_rice
 setup_fastfetch_hook
 show_completion
-
-# Self-destruct only when run as a downloaded file (not via curl | bash, where
-# SCRIPT_PATH is empty or /dev/fd/*).
-if [[ -n "$SCRIPT_PATH" && -f "$SCRIPT_PATH" && "$SCRIPT_PATH" != /dev/* && "$SCRIPT_PATH" != /proc/* ]]; then
-    rm -f "$SCRIPT_PATH"
-fi
